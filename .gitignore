@@ -1,0 +1,7 @@
+node_modules/
+__pycache__/
+*.pyc
+*.local
+private-*.json
+focus-backup-*.json
+.env*
