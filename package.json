@@ -1,1 +1,0 @@
-{"name":"personal-portfolio-focus","version":"1.0.0","private":true,"type":"module","scripts":{"test":"node --test tests/core.test.js","check":"node --check site/app.js && node --check site/core.js","serve":"python3 -m http.server 8000 --directory site"},"engines":{"node":">=22"}}

@@ -1,45 +1,33 @@
-import os, subprocess, time, tempfile, json, unittest, urllib.request
+import subprocess,time,unittest,urllib.request
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect
-ROOT=Path(__file__).resolve().parents[1]
-PORT=8765
-class BrowserTest(unittest.TestCase):
+from playwright.sync_api import sync_playwright,expect
+ROOT=Path(__file__).resolve().parents[1]/'site'
+class Browser(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
-  cls.server=subprocess.Popen(['python3','-m','http.server',str(PORT),'--bind','127.0.0.1','--directory',str(ROOT/'site')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+  cls.server=subprocess.Popen(['python3','-m','http.server','8765','--bind','127.0.0.1','--directory',str(ROOT)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   for _ in range(50):
-   try: urllib.request.urlopen(f'http://127.0.0.1:{PORT}/',timeout=1).close();break
-   except OSError: time.sleep(.1)
-  cls.p=sync_playwright().start(); kwargs={'headless':True}
-  if os.environ.get('CHROMIUM_PATH'): kwargs['executable_path']=os.environ['CHROMIUM_PATH']
-  cls.browser=cls.p.chromium.launch(**kwargs)
+   try:urllib.request.urlopen('http://127.0.0.1:8765/',timeout=1).close();break
+   except OSError:time.sleep(.1)
+  cls.p=sync_playwright().start();cls.browser=cls.p.chromium.launch()
  @classmethod
  def tearDownClass(cls):
   cls.browser.close();cls.p.stop();cls.server.terminate();cls.server.wait()
- def setUp(self):
-  self.context=self.browser.new_context(viewport={'width':1440,'height':1000},accept_downloads=True,color_scheme='light');self.page=self.context.new_page();self.errors=[];self.page.on('pageerror',lambda e:self.errors.append(str(e)));self.page.on('console',lambda m:self.errors.append(m.text) if m.type=='error' else None);self.page.on('dialog',lambda d:d.accept('local-ci-access-code-only') if d.type=='prompt' else d.accept());self.page.route('**/app.js',lambda route: route.fulfill(response=(resp:=route.fetch()),body=resp.text().replace('e1d9109e3aa3d451b357d0b0b871ad8a9f8cef912292b9475a496bdef9651928','5940e4aeacf6e723fc5e10b55d5aa8d64a3ed6dccb99507bcfd4d37ef15c602b')));self.page.goto(f'http://127.0.0.1:{PORT}/')
- def tearDown(self):
-  self.context.close();self.assertEqual(self.errors,[])
- def unlock(self,passphrase='local-ci-access-code-only'):
-  self.page.locator('#open-vault').click();self.page.locator('#admin-code').fill(passphrase);self.page.locator('#auth-button').click();expect(self.page.locator('#dashboard')).to_be_visible(timeout=10000)
- def test_admin_code_required_on_fresh_browser(self):
-  p=self.page;p.locator('#open-vault').click();p.locator('#admin-code').fill('wrong-administrator-code');p.locator('#auth-button').click();expect(p.locator('#status')).to_have_text('Invalid administrator access code');expect(p.locator('#dashboard')).to_be_hidden();self.assertFalse(p.evaluate("Object.keys(localStorage).some(k=>k.startsWith('aa-focus-v1:'))"));p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#dashboard')).to_be_visible();p.locator('#lock').click();expect(p.locator('#gate')).to_be_visible();expect(p.locator('#admin-code')).to_have_value('');p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#dashboard')).to_be_visible()
- def test_cooldown_persists_reload_and_blocks_reset(self):
-  p=self.page;self.unlock();p.locator('#lock').click();p.clock.install()
-  for i in range(3):
-   p.locator('#admin-code').fill('incorrect-code');p.locator('#auth-button').click();expect(p.locator('#status')).to_have_text('Invalid administrator access code');expect(p.locator('#cooldown')).to_contain_text('attempt' if i<2 else 'Try again')
-  expect(p.locator('#auth-button')).to_be_disabled();expect(p.locator('#reset-vault')).to_be_disabled();p.reload();p.locator('#open-vault').click();expect(p.locator('#auth-button')).to_be_disabled();expect(p.locator('#cooldown')).to_contain_text('Try again');p.clock.fast_forward(31000);expect(p.locator('#auth-button')).to_be_enabled();p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#dashboard')).to_be_visible();self.assertFalse(p.evaluate("Object.keys(localStorage).some(k=>k.endsWith(':attempts'))"))
- def test_reset_legacy_vault(self):
-  p=self.page;p.evaluate("""async()=>{const c=await import('./core.js');const s=c.salt(),k=await c.derive('legacy vault passphrase',s),d=c.newData();d.applications.push({id:'old',institution:'Old private record',position:'PhD',country:'',status:'Applied',deadline:'',followup:'',url:'',notes:''});localStorage.setItem('aa-focus-v1:'+location.pathname.replace(/(?:index\\.html)?$/,''),JSON.stringify(await c.seal(d,k,s)))}""");p.locator('#open-vault').click();expect(p.locator('#pass')).to_have_count(0);p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#status')).to_contain_text('Existing vault');p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#reset-vault').click();expect(p.locator('#dashboard')).to_be_visible();p.get_by_role('button',name='Applications',exact=True).click();expect(p.locator('#app-list')).to_contain_text('No matching');p.locator('#lock').click();p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#dashboard')).to_be_visible()
- def test_public_and_mobile(self):
-  p=self.page;expect(p.locator('h1').first).to_have_text('AmirHossein Alishahi');p.get_by_role('link',name='CV',exact=True).click();expect(p.locator('h1')).to_have_text('AmirHossein Alishahi');p.go_back();p.locator('#theme').click();expect(p.locator('html')).to_have_attribute('data-theme','dark');p.set_viewport_size({'width':390,'height':844});self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'));p.locator('#open-vault').click();expect(p.locator('#gate')).to_be_visible();self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
- def test_planner_persistence_modes_and_lock(self):
-  self.unlock();p=self.page;expect(p.locator('#stats')).to_contain_text('32h 10m');expect(p.locator('.day.rest')).to_contain_text('Full rest');p.locator('.session-row input[type=checkbox]').first.check();expect(p.locator('#status')).to_contain_text('Saved locally');expect(p.locator('#stats')).to_contain_text('4h');p.locator('#session input[name=title]').fill('Private benchmark task');p.locator('#session-submit').click();expect(p.locator('#days')).to_contain_text('Private benchmark task');p.get_by_role('button',name='Edit Private benchmark task').click();p.locator('#session select[name=day]').select_option('1');p.locator('#session-submit').click();expect(p.locator('.day').nth(1)).to_contain_text('Private benchmark task');p.locator('#mode').select_option('crisis');expect(p.locator('#days')).to_contain_text('Private benchmark task');expect(p.locator('.session-row input[type=checkbox]').first).to_be_checked();expect(p.locator('#status')).to_contain_text('Saved locally');p.locator('#next').click();expect(p.locator('#days')).not_to_contain_text('Private benchmark task');p.locator('#prev').click();expect(p.locator('#days')).to_contain_text('Private benchmark task');p.locator('#lock').click();expect(p.locator('#gate')).to_be_visible();expect(p.locator('#days')).not_to_contain_text('Private benchmark task');p.locator('#admin-code').fill('this is an incorrect password');p.locator('#auth-button').click();expect(p.locator('#status')).to_contain_text('Invalid administrator');p.locator('#admin-code').fill('local-ci-access-code-only');p.locator('#auth-button').click();expect(p.locator('#days')).to_contain_text('Private benchmark task');self.assertFalse(p.evaluate('JSON.stringify(localStorage).includes("Private benchmark task")'));p.reload();self.unlock();expect(p.locator('#days')).to_contain_text('Private benchmark task');p.set_viewport_size({'width':390,'height':844});self.assertTrue(p.evaluate('document.documentElement.scrollWidth <= innerWidth'))
- def test_applications_backup_and_import(self):
-  self.unlock();p=self.page;p.get_by_role('button',name='Applications',exact=True).click();f=p.locator('#application');f.locator('[name=institution]').fill('Test University');f.locator('[name=position]').fill('PhD');f.locator('[name=country]').fill('France');f.locator('[name=status]').select_option('Applied');f.locator('[name=deadline]').fill('2025-01-01');f.locator('[name=notes]').fill('<img src=x onerror=alert(1)>');f.get_by_role('button',name='Save application').click();expect(p.locator('#app-list')).to_contain_text('overdue');expect(p.locator('#app-list')).to_contain_text('<img src=x onerror=alert(1)>');self.assertEqual(p.locator('#app-list img').count(),0);p.locator('#search').fill('nonsense');expect(p.locator('#app-list')).to_contain_text('No matching');p.locator('#search').fill('');p.get_by_role('button',name='Edit',exact=True).click();f.locator('[name=status]').select_option('Interview');f.get_by_role('button',name='Save application').click();expect(p.locator('#app-list .tag')).to_have_text('Interview');p.get_by_role('button',name='Settings',exact=True).click();expect(p.locator('#status')).to_contain_text('Saved locally');
-  with tempfile.TemporaryDirectory() as td:
-   with p.expect_download() as info:p.locator('#export').click()
-   path=Path(td)/'backup.json';info.value.save_as(path);env=json.loads(path.read_text());self.assertEqual(env['format'],'AA-vault-v1');self.assertNotIn('Test University',path.read_text());p.get_by_role('button',name='Applications',exact=True).click();p.get_by_role('button',name='Delete',exact=True).click();expect(p.locator('#app-list')).to_contain_text('No matching');p.get_by_role('button',name='Settings',exact=True).click();p.locator('#import').set_input_files(str(path));expect(p.locator('#status')).to_contain_text('Imported and encrypted');p.get_by_role('button',name='Applications',exact=True).click();expect(p.locator('#app-list')).to_contain_text('Test University')
- def test_private_seed(self):
-  self.unlock();p=self.page;p.get_by_role('button',name='Settings',exact=True).click();data={'version':1,'weeks':{},'applications':[{'id':'one','institution':'Private Institute','position':'Research','country':'','status':'Verify','deadline':'','followup':'','url':'','notes':'Private'}]};p.locator('#import').set_input_files({'name':'seed.json','mimeType':'application/json','buffer':json.dumps(data).encode()});expect(p.locator('#status')).to_contain_text('Imported and encrypted');p.get_by_role('button',name='Applications',exact=True).click();expect(p.locator('#app-list')).to_contain_text('Private Institute');p.get_by_role('button',name='Insights',exact=True).click();expect(p.locator('#history progress')).to_have_count(8)
+ def test_public_cv(self):
+  for mode in ('light','dark'):
+   for width in (390,1440):
+    with self.browser.new_context(viewport={'width':width,'height':900},color_scheme=mode) as ctx:
+     page=ctx.new_page();errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+     page.goto('http://127.0.0.1:8765/');expect(page.locator('h1')).to_have_text('AmirHossein Alishahi')
+     expect(page.locator('#projects')).to_be_visible();expect(page.locator('script,form,input,button')).to_have_count(0)
+     self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+     self.assertEqual(page.evaluate('localStorage.length'),0)
+     page.get_by_role('link',name='Print CV',exact=True).click();expect(page.locator('h1')).to_have_text('AmirHossein Alishahi')
+     self.assertTrue(page.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+     page.emulate_media(media='print');expect(page.locator('.no-print')).to_be_hidden()
+     self.assertEqual(errors,[])
+ def test_retired_assets(self):
+  with self.browser.new_context() as ctx:
+   for path in ('app.js','core.js'):
+    self.assertEqual(ctx.request.get('http://127.0.0.1:8765/'+path).status,404)
 if __name__=='__main__':unittest.main(verbosity=2)

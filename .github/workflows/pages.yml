@@ -13,13 +13,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: npm run check && npm test
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python tests/static_test.py
       - run: pip install playwright==1.57.0
       - run: python -m playwright install --with-deps chromium
       - run: python tests/browser_test.py
